@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Простой магазин</title>
+    <style>body {
+        font: 16px Arial;
+        max-width: 700px;
+        margin: 40px auto;
+        padding: 0 16px;
+        color: #222
+    }
+
+    .row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        border-bottom: 1px solid #ddd;
+        padding: 12px 0
+    }
+
+    button, input {
+        padding: 8px
+    }
+
+    button {
+        cursor: pointer
+    }</style>
+</head>
+<body><h1>Простой магазин</h1>
+<h2>Товары</h2>
+<div id="products">Загрузка...</div>
+<h2>Корзина</h2>
+<div id="cart">Корзина пуста</div>
+<p>Итого: <strong id="total">0</strong> ₽</p>
+<form id="order"><input id="name" placeholder="Ваше имя" required maxlength="100">
+    <button>Оформить заказ</button>
+</form>
+<p id="message" role="status"></p>
+<script>
+    let products = [];
+    const cart = new Map();
+    const productsEl = document.getElementById('products'), cartEl = document.getElementById('cart'),
+        message = document.getElementById('message');
+
+    function renderCart() {
+        cartEl.replaceChildren();
+        let total = 0;
+        if (!cart.size) cartEl.textContent = 'Корзина пуста';
+        for (const [id, quantity] of cart) {
+            const product = products.find(p => p.id === id);
+            total += product.price * quantity;
+            const row = document.createElement('div'), text = document.createElement('span'),
+                remove = document.createElement('button');
+            row.className = 'row';
+            text.textContent = `${product.name} — ${quantity} × ${product.price} ₽`;
+            remove.textContent = 'Удалить';
+            remove.onclick = () => {
+                cart.delete(id);
+                renderCart();
+            };
+            row.append(text, remove);
+            cartEl.append(row);
+        }
+        document.getElementById('total').textContent = total;
+    }
+
+    fetch('/api/products').then(r => {
+        if (!r.ok) throw Error();
+        return r.json();
+    }).then(data => {
+        products = data;
+        productsEl.replaceChildren();
+        for (const product of products) {
+            const row = document.createElement('div'), text = document.createElement('span'),
+                add = document.createElement('button');
+            row.className = 'row';
+            text.textContent = `${product.name} — ${product.price} ₽`;
+            add.textContent = 'В корзину';
+            add.onclick = () => {
+                const n = cart.get(product.id) || 0;
+                if (n >= 100) {
+                    message.textContent = 'Не более 100 единиц одного товара.';
+                    return;
+                }
+                cart.set(product.id, n + 1);
+                message.textContent = '';
+                renderCart();
+            };
+            row.append(text, add);
+            productsEl.append(row);
+        }
+    }).catch(() => {
+        productsEl.textContent = 'Не удалось загрузить товары. Обновите страницу.';
+    });
+    document.getElementById('order').addEventListener('submit', async event => {
+        event.preventDefault();
+        if (!cart.size) {
+            message.textContent = 'Добавьте товары в корзину.';
+            return;
+        }
+        const button = event.currentTarget.querySelector('button');
+        button.disabled = true;
+        try {
+            const response = await fetch('/api/orders', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    name: document.getElementById('name').value,
+                    items: [...cart].map(([productId, quantity]) => ({productId, quantity}))
+                })
+            });
+            if (!response.ok) throw Error();
+            const result = await response.json();
+            message.textContent = `${result.message} Сумма: ${result.total} ₽`;
+            cart.clear();
+            renderCart();
+        } catch (_) {
+            message.textContent = 'Не удалось оформить заказ. Попробуйте ещё раз.';
+        } finally {
+            button.disabled = false;
+        }
+    });
+</script>
+</body>
+</html>

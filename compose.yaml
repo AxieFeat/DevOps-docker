@@ -14,12 +14,20 @@ services:
       retries: 20
     restart: unless-stopped
 
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+
   app:
     build: .
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/shop
       SPRING_DATASOURCE_USERNAME: shop
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-shop}
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+      SPRING_DATA_REDIS_CONNECT_TIMEOUT: 1s
+      SPRING_DATA_REDIS_TIMEOUT: 1s
     depends_on:
       db:
         condition: service_healthy
@@ -37,3 +45,4 @@ services:
 
 volumes:
   postgres_data:
+

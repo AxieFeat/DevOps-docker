@@ -1,0 +1,19 @@
+flowchart LR
+    user["Покупатель<br/>[Человек]"]
+    subgraph system["Интернет-магазин — граница системы"]
+      browser["Веб-сайт<br/>[HTML, CSS, JavaScript]<br/>Каталог и корзина в браузере"]
+      nginx["Nginx<br/>[Входная точка / reverse proxy]<br/>Передаёт HTTP-запросы приложению"]
+      api["Магазин API<br/>[Java, Spring Boot]<br/>Каталог и оформление заказов"]
+      db[("PostgreSQL<br/>[База данных]<br/>Товары и заказы")]
+      cache[("Redis cache<br/>[Кэш]<br/>Каталог товаров, TTL 60 секунд")]
+    end
+    user -->|"Пользуется"| browser
+    browser -->|"HTTP: страница и API"| nginx
+    nginx -->|"HTTP"| api
+    api -->|"SQL / JDBC: читает и записывает"| db
+    api -->|"Читает и записывает каталог"| cache
+    classDef person fill:#08427b,stroke:#052e56,color:#fff;
+    classDef container fill:#1168bd,stroke:#0b4884,color:#fff;
+    class user person;
+    class browser,nginx,api,db,cache container;
+

@@ -1,0 +1,18 @@
+flowchart LR
+    nginx["Nginx<br/>[Входная точка]"]
+    subgraph service["Магазин API — граница Spring Boot приложения"]
+      controller["ShopController<br/>[REST controller]<br/>GET /products; POST /orders"]
+      serviceLayer["ShopService<br/>[Сервис]<br/>Каталог, проверка и оформление заказа"]
+      repository["ShopRepository<br/>[JDBC]<br/>Товары и запись заказов"]
+      cacheClient["CatalogCache<br/>[Redis client]<br/>Кэш каталога, TTL 60 секунд"]
+    end
+    db[("PostgreSQL<br/>[База данных]")]
+    cache[("Redis cache<br/>[Кэш]")]
+    nginx -->|"HTTP"| controller
+    controller -->|"Передаёт запрос"| serviceLayer
+    serviceLayer -->|"Получает товары, сохраняет заказ"| repository
+    serviceLayer -->|"Получает и сохраняет каталог"| cacheClient
+    repository -->|"SQL / JDBC"| db
+    cacheClient -->|"Чтение и запись"| cache
+    classDef actual fill:#1168bd,stroke:#0b4884,color:#fff;
+    class nginx,controller,serviceLayer,repository,cacheClient,db,cache actual;

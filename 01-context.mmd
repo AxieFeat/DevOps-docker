@@ -1,9 +1,0 @@
-flowchart LR
-    user["Покупатель<br/>[Человек]<br/>Выбирает товары и оформляет заказ"]
-    shop["Интернет-магазин<br/>[Программная система]<br/>Показывает каталог и принимает заказы"]
-    user -->|"Открывает сайт, добавляет товары,<br/>отправляет заказ по HTTP"| shop
-    classDef person fill:#08427b,stroke:#052e56,color:#fff;
-    classDef system fill:#1168bd,stroke:#0b4884,color:#fff;
-    class user person;
-    class shop system;
-

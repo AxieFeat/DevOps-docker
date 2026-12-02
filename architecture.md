@@ -1,90 +1,74 @@
 # Архитектура интернет-магазина
 
-Магазин показывает покупателям каталог, позволяет собрать корзину и оформить заказ. Сайт работает в браузере; данные товаров и заказов хранятся в PostgreSQL. Оплата и доставка не подключены.
-
-**Основной сценарий:** покупатель выбирает товары и вводит имя. Сервер проверяет товары и количество, берёт актуальные цены из PostgreSQL, рассчитывает стоимость и сохраняет заказ и его позиции в одной транзакции.
+Магазин позволяет покупателю просмотреть товары, оформить заказ и получить его по номеру. Оплата и доставка не подключены. Основной сценарий: каталог → корзина → имя → заказ → получение заказа. Кэш каталога живёт 60 секунд, цены заказа запрашиваются напрямую из PostgreSQL через Catalog Service.
 
 ## C4 Level 1 — Context
 
-Внешние платёжные и другие системы не подключены. PostgreSQL и Redis — внутренние контейнеры, поэтому показаны на уровнях 2 и 3.
+Внешние платёжные системы и реальные каналы уведомлений не подключены.
 
 ```mermaid
 flowchart LR
-    user["Покупатель<br/>[Человек]<br/>Выбирает товары и оформляет заказ"]
-    shop["Интернет-магазин<br/>[Программная система]<br/>Показывает каталог и принимает заказы"]
-    user -->|"Открывает сайт, добавляет товары,<br/>отправляет заказ по HTTP"| shop
-    classDef person fill:#08427b,stroke:#052e56,color:#fff;
-    classDef system fill:#1168bd,stroke:#0b4884,color:#fff;
-    class user person;
-    class shop system;
+    user["Покупатель<br/>[Человек]"] -->|"Открывает сайт, оформляет и проверяет заказ по HTTP"| shop["Интернет-магазин<br/>[Программная система]"]
+    classDef c fill:#1168bd,stroke:#0b4884,color:white;
+    class user,shop c;
 ```
 
 ## C4 Level 2 — Container
 
 ```mermaid
 flowchart LR
-    user["Покупатель<br/>[Человек]"]
-    subgraph system["Интернет-магазин — граница системы"]
-      browser["Веб-сайт<br/>[HTML, CSS, JavaScript]<br/>Каталог и корзина в браузере"]
-      nginx["Nginx<br/>[Входная точка / reverse proxy]<br/>Передаёт HTTP-запросы приложению"]
-      api["Магазин API<br/>[Java, Spring Boot]<br/>Каталог и оформление заказов"]
-      db[("PostgreSQL<br/>[База данных]<br/>Товары и заказы")]
-      cache[("Redis cache<br/>[Кэш]<br/>Каталог товаров, TTL 60 секунд")]
+    user["Покупатель"] -->|"HTTP :8080"| gateway
+    subgraph shop["Интернет-магазин"]
+      gateway["Nginx<br/>Входная точка / reverse proxy"]
+      catalog["Catalog Service<br/>Java / Spring Boot<br/>Каталог и сайт"]
+      orders["Orders Service<br/>Java / Spring Boot<br/>Заказы"]
+      notifications["Notifications Service<br/>Java / Spring Boot<br/>Имитация уведомлений"]
+      db[("PostgreSQL 16<br/>Товары и заказы")]
+      redis[("Redis 7<br/>Кэш каталога")]
     end
-    user -->|"Пользуется"| browser
-    browser -->|"HTTP: страница и API"| nginx
-    nginx -->|"HTTP"| api
-    api -->|"SQL / JDBC: читает и записывает"| db
-    api -->|"Читает и записывает каталог"| cache
-    classDef person fill:#08427b,stroke:#052e56,color:#fff;
-    classDef container fill:#1168bd,stroke:#0b4884,color:#fff;
-    class user person;
-    class browser,nginx,api,db,cache container;
+    gateway -->|"HTTP: /, /api/products"| catalog
+    gateway -->|"HTTP: /api/orders"| orders
+    gateway -->|"HTTP: /api/notifications/status"| notifications
+    orders -->|"HTTP: актуальная цена товара"| catalog
+    orders -->|"HTTP: уведомление после сохранения"| notifications
+    catalog -->|"SQL / JDBC: товары"| db
+    catalog -->|"Чтение и запись каталога"| redis
+    orders -->|"SQL / JDBC: заказы"| db
+    classDef c fill:#1168bd,stroke:#0b4884,color:white;
+    class gateway,catalog,orders,notifications,db,redis c;
 ```
 
-Nginx — единая входная точка и обратный прокси; он передаёт запросы Spring Boot, который отдаёт и статические файлы. Авторизация и балансировка нагрузки не настроены. PostgreSQL хранит товары и заказы в постоянном Docker-томе. Redis хранит временный кэш каталога.
+Nginx принимает HTTP-запросы и маршрутизирует их к сервисам. Catalog Service отдаёт сайт и каталог, Orders Service оформляет и выдаёт заказы, Notifications Service имитирует уведомление записью в лог. PostgreSQL хранит товары и заказы в одном томе; Redis хранит временный кэш каталога. Сервисы изолированы в контейнерах и обмениваются запросами HTTP. Внутренние маршруты не опубликованы через Nginx.
 
-## C4 Level 3 — Component
+## C4 Level 3 — Component: Orders Service
 
 ```mermaid
 flowchart LR
-    nginx["Nginx<br/>[Входная точка]"]
-    subgraph service["Магазин API — граница Spring Boot приложения"]
-      controller["ShopController<br/>[REST controller]<br/>GET /products; POST /orders"]
-      serviceLayer["ShopService<br/>[Сервис]<br/>Каталог, проверка и оформление заказа"]
-      repository["ShopRepository<br/>[JDBC]<br/>Товары и запись заказов"]
-      cacheClient["CatalogCache<br/>[Redis client]<br/>Кэш каталога, TTL 60 секунд"]
+    gateway["Nginx"]
+    catalog["Catalog Service<br/>HTTP"]
+    notifications["Notifications Service<br/>HTTP"]
+    db[("PostgreSQL")]
+    subgraph api["Orders Service: компоненты"]
+      controller["OrderController<br/>REST API"]
+      service["OrderService<br/>Проверка и сохранение"]
+      jdbc["JdbcTemplate<br/>SQL-запросы"]
+      notifier["NotificationClient<br/>HTTP-клиент"]
     end
-    db[("PostgreSQL<br/>[База данных]")]
-    cache[("Redis cache<br/>[Кэш]")]
-    nginx -->|"HTTP"| controller
-    controller -->|"Передаёт запрос"| serviceLayer
-    serviceLayer -->|"Получает товары, сохраняет заказ"| repository
-    serviceLayer -->|"Получает и сохраняет каталог"| cacheClient
-    repository -->|"SQL / JDBC"| db
-    cacheClient -->|"Чтение и запись"| cache
-    classDef actual fill:#1168bd,stroke:#0b4884,color:#fff;
-    class nginx,controller,serviceLayer,repository,cacheClient,db,cache actual;
+    gateway -->|"HTTP"| controller
+    controller -->|"Создать / получить"| service
+    controller -->|"После сохранения"| notifier
+    service -->|"HTTP: актуальная цена"| catalog
+    service -->|"SQL"| jdbc
+    jdbc -->|"JDBC"| db
+    notifier -->|"HTTP"| notifications
+    classDef c fill:#1168bd,stroke:#0b4884,color:white;
+    class gateway,catalog,notifications,db,controller,service,jdbc,notifier c;
 ```
 
-`ShopController` принимает HTTP-запросы, `ShopService` содержит логику каталога и заказов, `ShopRepository` работает с PostgreSQL через JDBC, а `CatalogCache` — с Redis.
+OrderController принимает запросы и после успешной транзакции вызывает NotificationClient. OrderService проверяет заказ, получает актуальную цену у Catalog Service и записывает заказ и позиции через JdbcTemplate в одной транзакции. Если Notifications Service недоступен, заказ остаётся сохранён, ошибка фиксируется в логе; повторная доставка уведомления не реализована.
 
-## Зачем Redis
+## Redis и сохранность данных
 
-Каталог читается чаще, чем меняется, поэтому Redis уменьшает число обращений к PostgreSQL. Кэш действует 60 секунд. При недоступности Redis каталог читается из PostgreSQL. Цены для оформления заказа всегда берутся из PostgreSQL. При ручном изменении товара можно подождать истечения TTL либо удалить ключ `shop:catalog:v1` командой `docker compose exec redis redis-cli DEL shop:catalog:v1`.
+Каталог читается чаще, чем меняется, поэтому Redis уменьшает число обращений к PostgreSQL. При недоступности Redis каталог читается из базы. При ручном изменении товара подождите 60 секунд или выполните `docker compose exec redis redis-cli DEL shop:catalog:v1`. Цена заказа запрашивается у Catalog Service без кэша. В случае остановки Catalog Service оформить заказ нельзя; при недоступности Notifications Service сохранённый заказ не теряется.
 
-## Запросы и данные
-
-- `GET /api/products` возвращает каталог: приложение сначала проверяет Redis, а при отсутствии записи или недоступности кэша читает PostgreSQL и пытается заполнить кэш.
-- `POST /api/orders` принимает имя и позиции заказа; приложение проверяет данные и сохраняет заказ и позиции в транзакции. Для расчёта оно запрашивает цены непосредственно в PostgreSQL.
-- Корзина хранится в памяти страницы и очищается при обновлении. Таблицы `products`, `orders` и `order_items` создаются при запуске приложения; начальные товары добавляются, если их идентификаторы отсутствуют.
-
-## Развёртывание
-
-Docker Compose запускает `nginx`, `app`, `db` и `redis`. Наружу опубликован только порт Nginx `8080`; PostgreSQL и Redis доступны внутри сети Compose. Приложение ожидает готовности PostgreSQL; Redis необязателен для обработки запросов. Сейчас настроен HTTP; TLS, авторизация и балансировка нагрузки не настроены.
-
-## Файлы и просмотр
-
-Файлы `.mmd` — редактируемые источники Mermaid; эти же схемы встроены в данный Markdown. Экспортированные PNG находятся рядом.
-
-
+Исходники диаграмм Mermaid `.mmd` и PNG-экспорт находятся рядом с этим файлом.
